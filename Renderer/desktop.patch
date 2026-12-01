@@ -1,0 +1,200 @@
+--- a/template.html
++++ b/template.html
+@@ -9,5 +9,6 @@
+ <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+ <script src="d72da16f-04e6-49c5-bb21-0cb22d3158a6"></script>
+-</head>
++<script>/* DESKTOP_SOURCE:vendor/js-yaml.js */
++</script></head>
+ <body>
+ <x-dc>
+@@ -122,4 +123,17 @@
+ @media (max-width:600px){.tg-peer{font-size:10px}.tg-peer svg{width:15px;height:17px}.tg-peer span{left:12px;top:15px;padding:3px 7px}}
+ </style>
++
++<style>
++#tg-copy, [data-tg="modes"] { display:none !important; }
++[data-tg="desktop-actions"] { position:fixed; left:24px; bottom:20px; display:flex;
++  gap:8px; z-index:9; font:12px -apple-system,sans-serif; }
++[data-tg="desktop-actions"] button { border:1px solid #ffffff34; border-radius:999px;
++  background:#16161ae8; color:#fff; padding:8px 13px; cursor:pointer; }
++[data-tg="desktop-actions"] button:hover { background:#333338; }
++[data-tg="hints"] { display:none !important; }
++[data-tg="bar"] { justify-content:flex-end !important; }
++@media (max-width:690px) { [data-tg="bar"] { bottom: 60px !important; } }
++[data-tg="poster"] [data-tg="panel"] { padding-bottom:75px !important; }
++</style>
+ </helmet>
+ <div data-tg="app" style="position:fixed;inset:0;background:{{ pageBg }};cursor:text;font-family:'DM Mono',ui-monospace,monospace" sc-camel-on-pointer-down="{{ focus }}" sc-camel-on-click="{{ tapFocus }}">
+@@ -128,4 +142,8 @@
+   <input ref="{{ inp }}" data-tg="input" sc-camel-on-input="{{ onInput }}" aria-label="Type to grow a garden" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" style="position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;font-size:16px;color:transparent;background:transparent;caret-color:transparent;pointer-events:none">
+ 
++  <div data-tg="desktop-actions">
++    <button sc-camel-on-click="{{ desktopAppearance }}">外觀</button>
++    <button sc-camel-on-click="{{ desktopDone }}">顯示在桌面</button>
++  </div>
+   <div data-tg="modes" style="position:absolute;top:16px;right:16px;z-index:5;display:flex;gap:4px;padding:4px;border:1px solid #2A2A2A;border-radius:999px;background:#000">
+     <sc-for list="{{ modes }}" as="m" hint-placeholder-count="2">
+@@ -245,5 +263,11 @@
+     ['Butter', '#FFE9A8', '#E4002B', '#0F5132', '#FFC2C2', '#1A1A1A'],
+     ['Blush', '#FAD4D8', '#C8102E', '#274690', '#FFE3E6', '#1A1A1A'],
+-    ['Mono', '#000000', '#F2F2F2', '#6E6E6E', '#000000', '#FFFFFF']
++    ['Mono', '#000000', '#F2F2F2', '#6E6E6E', '#000000', '#FFFFFF'],
++    ['紅白', '#FFF6F2', '#BA253B', '#802737', '#FFF6F2', '#802737'],
++    ['黃綠', '#202F24', '#FFDA68', '#9AC77D', '#202F24', '#FAE89D'],
++    ['白粉', '#FFF7FA', '#D4658E', '#A35475', '#FFF7FA', '#803754'],
++    ['藍黃', '#13285B', '#FFCF5B', '#80B7F4', '#13285B', '#FFDF88'],
++    ['霧紫銅橙', '#25203E', '#FFA570', '#B5A0E8', '#25203E', '#F1E9FF'],
++    ['自選三色', '#111725', '#F2A86B', '#B4D2E6', '#111725', '#B4D2E6']
+   ];
+   state = { mode: 'type', preset: 'breathe', palette: 0, text: 'in bloom', seed: 7, status: '', busy: false };
+@@ -252,8 +276,15 @@
+     this.letters = []; this.uid = 1; this.cache = {}; this.Sd = 0; this.St = 0; this.wrapped = false;
+     this.t0 = performance.now(); this.lastKey = 0; this.rand = Math.random;
++    this.desktopScene = 'garden';
++    window.__applyDesktopAppearance = appearance => this.applyDesktopAppearance(appearance);
++    window.__setDesktopGardenMode = mode => {
++      if (mode === 'poster' && this.state.mode !== 'poster') this.upd({mode, text:this.liveText() || this.state.text});
++      if (mode === 'type' && this.state.mode !== 'type') this.setState({mode}, () => { this.resize(); this.refocus(); });
++    };
+     this.g = this.cv.current.getContext('2d');
+     this.onResize = () => this.resize();
+     window.addEventListener('resize', this.onResize);
+     this.resize();
++    if (window.__desktopAppearance) this.applyDesktopAppearance(window.__desktopAppearance);
+     this.onKey = e => this.key(e);
+     window.addEventListener('keydown', this.onKey);
+@@ -282,5 +313,5 @@
+     this.peers = new Map(); this.gifts = []; this.liveInit();
+     document.addEventListener('pointerleave', this.onLeave);
+-    if (document.fonts) document.fonts.load(`700 100px ${this.F}`).then(() => { this.cache = {}; this.layout(); this.buildPoster(); }).catch(() => {});
++    if (document.fonts) document.fonts.load(`700 100px ${this.F}`).then(() => { this.cache = {}; this.roofProfiles?.clear(); this.layout(); this.buildPoster(); }).catch(() => {});
+     this.vmime = typeof MediaRecorder !== 'undefined' ? ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) : null;
+     this.buildPoster();
+@@ -732,4 +763,9 @@
+   // ---------- input ----------
+   key(e) {
++    if (e.key === 'Escape' && !window.__gardenDesktopMode && !e.defaultPrevented) {
++      e.preventDefault();
++      window.webkit?.messageHandlers.gardenControls.postMessage('done');
++      return;
++    }
+     if (this.state.mode !== 'type') return;
+     if (e.metaKey || e.ctrlKey || e.altKey) {
+@@ -930,11 +966,41 @@
+   pal() { const p = this.PAL[this.state.palette] || this.PAL[0]; return { bg: p[1], C: { red: p[2], blue: p[3], line: p[4], text: p[5], vein: p[1] } }; }
+   mainState() { return { letters: this.letters, S: this.Sd, C: this.pal().C, boil: this.props.boil ?? true, recoil: this.props.recoil ?? 20, speed: 1, wither: 260, face: true }; }
++/* DESKTOP_SOURCE:Scenes.js */
++/* DESKTOP_SOURCE:Lyrics.js */
+   paint(now, caret) {
+     const g = this.g, d = this.dpr;
+     g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = this.pal().bg; g.fillRect(0, 0, this.W, this.H);
+     const B = this.backend(g), st = this.mainState();
+-    this.render(B, now, st);
++    if (this.desktopScene === 'garden') {
++      this.render(B, now, st);
++      if (caret) {
++        const letters = st.letters.filter(l => l.ch !== ' ' && !l.dead && Number.isFinite(l.y));
++        this.drawLivingLetters(g, now, st, letters, matchMedia('(prefers-reduced-motion: reduce)').matches);
++      }
++    }
++    else {
++      this.perch = []; this.flies = [];
++      this.drawDesktopScene(g, B, now, st);
++    }
++    // In wallpaper mode there are no mouse clicks, so let a butterfly visit periodically.
++    if (this.perch.length && now > (this._nextWallpaperVisitor || 0)) {
++      const target = this.perch[Math.floor(Math.random() * this.perch.length)];
++      this.spawnFly(target.x, target.y);
++      this._nextWallpaperVisitor = now + 18000 + Math.random() * 12000;
++    }
+     this.drawFlies(B, now, st.C);
+-    if (caret && this.gifts && this.gifts.length) {
++    if (window.__studyTimer) {
++      const timer = window.__studyTimer;
++      const sec = Math.max(0, Math.ceil(timer.end ? (timer.end - Date.now()) / 1000 : timer.remaining));
++      const h = Math.floor(sec / 3600), min = Math.floor((sec % 3600) / 60), ss = sec % 60;
++      const label = (h ? String(h).padStart(2, '0') + ':' : '') + String(min).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
++      const active = this.letters.filter(l => !l.dead && l.ch !== ' ');
++      const bottom = active.length ? Math.max(...active.map(l => l.y)) : this.H / 2;
++      g.save(); g.textAlign = 'center'; g.textBaseline = 'top';
++      g.fillStyle = this.pal().C.text; g.font = `700 ${Math.max(18, Math.min(42, this.Sd * 0.22))}px ${this.F}`;
++      g.fillText(label, this.W / 2, Math.min(this.H - 65, bottom + Math.max(32, this.Sd * 0.35))); g.restore();
++    }
++    if (window.__musicGarden) this.drawMusicLyrics(g, window.__musicGarden);
++    if (caret && this.desktopScene === 'garden' && this.gifts && this.gifts.length) {
+       const LIFE = 60000; this.gifts = this.gifts.filter(gf => now - gf.t0 < LIFE);
+       for (const gf of this.gifts) {
+@@ -945,5 +1011,5 @@
+       g.globalAlpha = 1;
+     }
+-    if (caret) {
++    if (caret && !window.__gardenDesktopMode) {
+       const S = this.Sd, on = now - this.lastKey < 500 || Math.floor(now / 530) % 2 === 0, hf = this.eo((now - this.t0) / 600);
+       if (on && hf > 0) { const h = 0.8 * S * hf, w = Math.max(2, S * 0.03); B.rect(this.cx - w / 2, this.cy - h / 2, w, h, st.C.text); }
+@@ -965,9 +1031,21 @@
+     const f = st.boil ? Math.floor(now / 120) : 0, amp = st.boil ? Math.max(0.8, S * 0.01) : 0;
+     const kd = l => l.dead ? 1 - this.eo((now - l.dead) / st.wither) : 1;
++    // Keep one rose per occupied area, across letters and drawing layers.
++    // Smaller blooms and an exclusion margin leave the original vines and text visible.
++    const acceptedRoses = [], visibleRoses = new Set();
++    for (const l of L) {
++      if (l.ch === ' ' || !l.els || l.dead) continue;
++      for (const e of [...l.els, ...(l.endEls || [])]) {
++        if (e.t !== 'rose') continue;
++        const x = l.x + e.x * S, y = l.y + e.y * S, radius = e.R * S * 0.78;
++        if (acceptedRoses.some(p => Math.hypot(p.x-x, p.y-y) < (p.radius+radius)*1.18)) continue;
++        acceptedRoses.push({x, y, radius}); visibleRoses.add(e);
++      }
++    }
+     const draw = layer => {
+       for (const l of L) {
+         if (l.ch === ' ' || !l.els) continue;
+         const age = (now - l.birth) * sp, kk = kd(l);
+-        const each = e => { if (e.t === 'stem') this.drawStem(B, e, l, age, kk, st, f, amp, layer); else if (e.layer === layer) this.drawEl(B, e, l, age, kk, st, f, amp); };
++        const each = e => { if (e.t === 'rose' && !visibleRoses.has(e)) return; if (e.t === 'stem') this.drawStem(B, e, l, age, kk, st, f, amp, layer); else if (e.layer === layer) this.drawEl(B, e, l, age, kk, st, f, amp); };
+         l.els.forEach(each);
+         if (l.endEls) l.endEls.forEach(each);
+@@ -1021,5 +1099,5 @@
+       if (kk <= 0.001) return;
+       const p = wx(e.x, e.y), tl = st.face ? this.faceTurn(e, p[0], p[1]) : null;
+-      if ((st.face || st.perchOn) && !l.dead && a > 700) this.perch.push({ id: e.id, x: p[0], y: p[1], R: e.R * S * kk }); this.rose(B, p[0], p[1], e.R * S * kk, e.rot + j[2] + rw + (tl ? tl[0] * 0.22 : 0), e, a, tl);
++      if ((st.face || st.perchOn) && !l.dead && a > 700) this.perch.push({ id: e.id, x: p[0], y: p[1], R: e.R * S * kk }); this.rose(B, p[0], p[1], e.R * S * kk * 0.78, e.rot + j[2] + rw + (tl ? tl[0] * 0.22 : 0), e, a, tl);
+     }
+   }
+@@ -1204,4 +1282,11 @@
+   }
+   saveSVG() {
++    if (this.desktopScene !== 'garden') {
++      this.paint(performance.now(), false);
++      const image = this.cv.current.toDataURL('image/png');
++      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${this.W}" height="${this.H}" viewBox="0 0 ${this.W} ${this.H}"><image width="${this.W}" height="${this.H}" href="${image}"/></svg>`;
++      this.dl(new Blob([svg], {type: 'image/svg+xml'}), 'garden.svg');
++      return;
++    }
+     if (this._gl === undefined) { this.glyphs().then(() => this.saveSVG()); return; }
+     const seen = {}, lid = ch => {
+@@ -1297,4 +1382,6 @@
+       isPoster: !isType,
+       showTypeHint: isType && (this.props.showHint ?? true),
++      desktopAppearance: () => window.webkit?.messageHandlers.gardenControls.postMessage('appearance'),
++      desktopDone: () => window.webkit?.messageHandlers.gardenControls.postMessage('done'),
+       modes: [['type', 'Type'], ['poster', 'Poster']].map(([id, label]) => ({ label, bg: on(s.mode === id, '#FFFFFF', 'transparent'), fg: on(s.mode === id, '#000000', '#BDBDBD'), pick: () => {
+         if (id === 'poster' && s.mode !== 'poster') this.upd({ mode: 'poster', text: this.liveText() || s.text });
+@@ -1307,5 +1394,8 @@
+         if (touch) { if (ev.cancelable && (onCanvas || (ev.target.closest && ev.target.closest('button')))) ev.preventDefault(); }
+         else this.inp.current.focus({ preventScroll: true });
+-        if (onCanvas) this.spawnFly(ev.clientX, ev.clientY);
++        if (onCanvas) {
++          if (this.desktopScene === 'garden') this.spawnFly(ev.clientX, ev.clientY);
++          else this.desktopVisit = {x:ev.clientX, y:ev.clientY, time:performance.now()};
++        }
+       },
+       tapFocus: ev => { if (this.state.mode === 'type' && this.inp.current && this.ptype !== 'mouse' && ev.target === this.cv.current) this.inp.current.focus({ preventScroll: true }); },
+@@ -1318,5 +1408,5 @@
+       reshuffle: () => this.upd({ seed: Math.floor(Math.random() * 1e6) }),
+       presets: this.PRESETS.map(p => ({ label: p.label, sub: p.sub, bg: on(s.preset === p.id, '#161616', 'transparent'), border: on(s.preset === p.id, '#FFFFFF', '#2A2A2A'), pick: () => this.upd({ preset: p.id }) })),
+-      palettes: this.PAL.map((p, i) => ({ name: p[0], bg: p[1], flower: p[2], stem: p[3], text: p[5], border: on(s.palette === i, '#FFFFFF', '#2A2A2A'), ring: on(s.palette === i, this.pal().C.text, p[1] === this.pal().bg ? '#3A3A3A' : 'transparent'), scale: on(s.palette === i, 1.1, 1), pick: e => { e && e.stopPropagation && e.stopPropagation(); this.setState({ palette: i }, () => this.refocus()); } })),
++      palettes: this.PAL.slice(0, 10).map((p, i) => ({ name: p[0], bg: p[1], flower: p[2], stem: p[3], text: p[5], border: on(s.palette === i, '#FFFFFF', '#2A2A2A'), ring: on(s.palette === i, this.pal().C.text, p[1] === this.pal().bg ? '#3A3A3A' : 'transparent'), scale: on(s.palette === i, 1.1, 1), pick: e => { e && e.stopPropagation && e.stopPropagation(); this.setState({ palette: i }, () => this.refocus()); window.webkit?.messageHandlers.gardenControls.postMessage({palette:i}); } })),
+       pageBg: this.pal().bg,
+       hintCol: this.pal().C.text,
