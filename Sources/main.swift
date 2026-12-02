@@ -2,16 +2,20 @@ import SwiftUI
 import Cocoa
 import WebKit
 import CoreGraphics
+import CoreServices
 import ApplicationServices
 
-class GardenWindow: NSWindow {
-    override var canBecomeKey: Bool { !ignoresMouseEvents }
-    override var canBecomeMain: Bool { !ignoresMouseEvents }
+final class WallpaperPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }
+
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     lazy var planner = Planner()
     @objc func showPlanner() { planner.show() }
-    var window: GardenWindow!
+    private var wallpaperWindow: WallpaperPanel!
+    private var editorWindow: NSWindow!
+    private var gardenContent: NSView!
     var web: WKWebView!
     var status: NSStatusItem!
     var editing = false
@@ -78,8 +82,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         updateWechatMenu()
         musicItem.title = musicEnabled ? "停止 Spotify 歌詞" : "連結 Spotify 與歌詞"
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        window = GardenWindow(contentRect:screen.frame, styleMask:[.borderless], backing:.buffered, defer:false)
-        window.isReleasedWhenClosed = false; window.delegate = self; window.hasShadow = false
+        wallpaperWindow = WallpaperPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                         backing: .buffered, defer: false)
+        wallpaperWindow.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        wallpaperWindow.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        wallpaperWindow.hidesOnDeactivate = false
+        wallpaperWindow.ignoresMouseEvents = true
+        wallpaperWindow.isMovable = false
+        wallpaperWindow.hasShadow = false
+        wallpaperWindow.animationBehavior = .none
+        wallpaperWindow.isExcludedFromWindowsMenu = true
+        wallpaperWindow.isReleasedWhenClosed = false
+
+        editorWindow = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                                backing: .buffered, defer: true)
+        editorWindow.title = "Type Garden"
+        editorWindow.titleVisibility = .hidden
+        editorWindow.titlebarAppearsTransparent = true
+        editorWindow.isMovableByWindowBackground = true
+        editorWindow.collectionBehavior = [.moveToActiveSpace]
+        editorWindow.isReleasedWhenClosed = false
+        editorWindow.delegate = self
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            editorWindow.standardWindowButton(button)?.isHidden = true
+        }
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "gardenControls")
         web = WKWebView(frame:NSRect(origin:.zero,size:screen.frame.size), configuration:config)
@@ -87,7 +113,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         let content = NSView(frame: web.frame)
         web.autoresizingMask = [.width, .height]
         content.addSubview(web)
-        window.contentView = content
+        gardenContent = content
         let list = SidebarHost(rootView: DesktopList(planner: planner, sidebar: sidebar))
         list.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(list)
@@ -171,8 +197,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         }
         web.evaluateJavaScript("window.__musicGarden = " + json + ";", completionHandler:nil)
     }
-    func runSpotify(_ command: String) -> (String?, String?) {
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else { return (nil, "請先打開 Spotify 並播放音樂。") }
+    func runSpotify(_ command: String, allowPermissionPrompt: Bool = true) -> (String?, String?) {
+        guard let spotify = NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").first else {
+            return (nil, "請先打開 Spotify 並播放音樂。")
+        }
+        if !allowPermissionPrompt {
+            let target = NSAppleEventDescriptor(processIdentifier: spotify.processIdentifier)
+            // Keep macOS Automation prompts out of the background polling path.
+            let permission = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, false)
+            if permission == procNotFound { return (nil, nil) }
+            if permission != noErr { return (nil, "請透過選單重新啟用 Spotify 連結。") }
+        }
         var error: NSDictionary?
         let source = "tell application id \"com.spotify.client\"\n" + command + "\nend tell"
         let result = NSAppleScript(source:source)?.executeAndReturnError(&error)
@@ -180,14 +215,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         return (result?.stringValue, nil)
     }
     @objc func toggleSpotify() {
-        if spotifyAuthorizationBlocked { spotifyAuthorizationBlocked = false; musicEnabled = true; musicItem.toolTip = nil; musicItem.title = "停止 Spotify 歌詞"; pollSpotify(); return }
-        if musicEnabled {
-            musicEnabled = false; UserDefaults.standard.set(false, forKey:"spotifyAutoConnect"); spotifyAuthorizationBlocked = false; currentTrackID = ""; lyricLines = []; musicState = nil
-            musicItem.title = "連結 Spotify 與歌詞"; syncMusic(); return
+        if musicEnabled && !spotifyAuthorizationBlocked {
+            musicEnabled = false
+            UserDefaults.standard.set(false, forKey: "spotifyAutoConnect")
+            currentTrackID = ""
+            lyricLines = []
+            musicState = nil
+            musicItem.title = "連結 Spotify 與歌詞"
+            syncMusic()
+            return
         }
-        musicEnabled = true; UserDefaults.standard.set(true, forKey:"spotifyAutoConnect"); spotifyAuthorizationBlocked = false; musicItem.title = "停止 Spotify 歌詞"; pollSpotify()
+        spotifyAuthorizationBlocked = false
+        musicEnabled = true
+        UserDefaults.standard.set(true, forKey: "spotifyAutoConnect")
+        musicItem.toolTip = nil
+        musicItem.title = "停止 Spotify 歌詞"
+        pollSpotify(allowPermissionPrompt: true)
     }
-    func pollSpotify() {
+    func pollSpotify(allowPermissionPrompt: Bool = false) {
         guard musicEnabled, !spotifyAuthorizationBlocked else { return }
         guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else {
             if musicState != nil { musicState = nil; currentTrackID = ""; lyricLines = []; syncMusic() }
@@ -195,7 +240,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         }
         let script = "if player state is stopped then return \"STOPPED\"\nset sep to ASCII character 30\nset t to current track\nreturn (id of t as text) & sep & (name of t as text) & sep & (artist of t as text) & sep & (album of t as text) & sep & (duration of t as text) & sep & (player position as text) & sep & (player state as text)"
         let started = Date()
-        let (value, error) = runSpotify(script)
+        let (value, error) = runSpotify(script, allowPermissionPrompt: allowPermissionPrompt)
         let finished = Date()
         let sampledAt = finished.addingTimeInterval(-min(0.4,finished.timeIntervalSince(started)*0.25))
         if let error = error {
@@ -391,36 +436,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
 
     @objc func editGarden() {
-        if !editing { window.orderOut(nil) }
-        editing = true
-        window.collectionBehavior = [.moveToActiveSpace]
-        window.ignoresMouseEvents = false
-        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
-        window.title = "Type Garden"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(button)?.isHidden = true
+        if !editing {
+            wallpaperWindow.orderOut(nil)
+            wallpaperWindow.contentView = nil
         }
-        window.isMovableByWindowBackground = true
-        window.level = .normal; window.hasShadow = true
-        let screen = NSScreen.main ?? NSScreen.screens[0]; let frame = screen.visibleFrame
-        window.setFrame(NSRect(x:frame.midX - min(frame.width * 0.43, 570), y:frame.midY - min(frame.height * 0.4, 350), width:min(frame.width * 0.86,1140), height:min(frame.height * 0.8,700)), display:true)
-        updateChrome(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(web)
+        editing = true
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        let frame = screen.visibleFrame
+        editorWindow.setFrame(NSRect(x: frame.midX - min(frame.width * 0.43, 570),
+                                     y: frame.midY - min(frame.height * 0.4, 350),
+                                     width: min(frame.width * 0.86, 1140),
+                                     height: min(frame.height * 0.8, 700)), display: true)
+        if editorWindow.contentView !== gardenContent {
+            editorWindow.contentView = gardenContent
+        }
+        updateChrome()
+        NSApp.activate(ignoringOtherApps: true)
+        editorWindow.makeKeyAndOrderFront(nil)
+        editorWindow.makeFirstResponder(web)
     }
     @objc func showDesktop() {
-        editing = false; updateChrome()
-        window.orderOut(nil)
-        window.ignoresMouseEvents = true
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        window.styleMask = [.borderless]
-        window.hasShadow = false
-        window.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopWindow)) + 1)
-        let screen = NSScreen.main ?? NSScreen.screens[0]; window.setFrame(screen.frame, display:true)
-        window.orderFrontRegardless()
+        if editing {
+            editorWindow.orderOut(nil)
+            editorWindow.contentView = nil
+        }
+        editing = false
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        wallpaperWindow.setFrame(screen.frame, display: true)
+        if wallpaperWindow.contentView !== gardenContent {
+            wallpaperWindow.contentView = gardenContent
+        }
+        updateChrome()
+        wallpaperWindow.orderFrontRegardless()
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
         if sender === colorEditor { colorEditor = nil; return true }
+        guard sender === editorWindow else { return true }
         showDesktop()
         return false
     }
