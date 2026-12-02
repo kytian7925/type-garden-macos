@@ -5,8 +5,8 @@ import CoreGraphics
 import ApplicationServices
 
 class GardenWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeKey: Bool { !ignoresMouseEvents }
+    override var canBecomeMain: Bool { !ignoresMouseEvents }
 }
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     lazy var planner = Planner()
@@ -80,7 +80,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         let screen = NSScreen.main ?? NSScreen.screens[0]
         window = GardenWindow(contentRect:screen.frame, styleMask:[.borderless], backing:.buffered, defer:false)
         window.isReleasedWhenClosed = false; window.delegate = self; window.hasShadow = false
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "gardenControls")
         web = WKWebView(frame:NSRect(origin:.zero,size:screen.frame.size), configuration:config)
@@ -110,7 +109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         refreshWechatPermission()
         let file = Bundle.main.resourceURL!.appendingPathComponent("garden.html"); web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
         showDesktop()
-        if CommandLine.arguments.contains("--planner") { showPlanner() } else { editGarden() }
+        if CommandLine.arguments.contains("--planner") { showPlanner() }
         ticker = Timer.scheduledTimer(withTimeInterval:1, repeats:true) { [weak self] _ in self?.tick() }
         tick()
     }
@@ -181,7 +180,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         return (result?.stringValue, nil)
     }
     @objc func toggleSpotify() {
-        if spotifyAuthorizationBlocked { spotifyAuthorizationBlocked = false; musicEnabled = true; musicItem.title = "停止 Spotify 歌詞"; pollSpotify(); return }
+        if spotifyAuthorizationBlocked { spotifyAuthorizationBlocked = false; musicEnabled = true; musicItem.toolTip = nil; musicItem.title = "停止 Spotify 歌詞"; pollSpotify(); return }
         if musicEnabled {
             musicEnabled = false; UserDefaults.standard.set(false, forKey:"spotifyAutoConnect"); spotifyAuthorizationBlocked = false; currentTrackID = ""; lyricLines = []; musicState = nil
             musicItem.title = "連結 Spotify 與歌詞"; syncMusic(); return
@@ -201,7 +200,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         let sampledAt = finished.addingTimeInterval(-min(0.4,finished.timeIntervalSince(started)*0.25))
         if let error = error {
             spotifyAuthorizationBlocked = true; musicItem.title = "重新啟用 Spotify 連結"; musicState = nil; syncMusic()
-            NSApp.activate(ignoringOtherApps:true); let a=NSAlert(); a.messageText="無法連接 Spotify"; a.informativeText=error + "\n請確認已允許此程式控制 Spotify，然後透過選單重新啟用。"; a.runModal(); return
+            musicItem.toolTip = error
+            // Background polling must not activate the app or interrupt a Space transition.
+            return
         }
         guard let value = value, value != "STOPPED" else { musicState = nil; syncMusic(); return }
         let parts = value.components(separatedBy:"\u{1e}")
@@ -390,7 +391,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
 
     @objc func editGarden() {
+        if !editing { window.orderOut(nil) }
         editing = true
+        window.collectionBehavior = [.moveToActiveSpace]
         window.ignoresMouseEvents = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.title = "Type Garden"
@@ -407,9 +410,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
     @objc func showDesktop() {
         editing = false; updateChrome()
-        window.orderOut(nil); window.styleMask = [.borderless]; window.hasShadow = false
-        window.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        window.orderOut(nil)
         window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.styleMask = [.borderless]
+        window.hasShadow = false
+        window.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopWindow)) + 1)
         let screen = NSScreen.main ?? NSScreen.screens[0]; window.setFrame(screen.frame, display:true)
         window.orderFrontRegardless()
     }
