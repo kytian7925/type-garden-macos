@@ -70,6 +70,7 @@ extension AppDelegate {
         let validPalette = Self.colors.indices.contains(palette) ? palette : 0
         let hex = customColors.count == 3 ? customColors : ["#111725", "#F2A86B", "#B4D2E6"]
         let luma = relativeLuminance(hex[0])
+        sidebar.lightInk = validPalette == 15 ? luma < 0.179 : ![1,6,7,8,10,12].contains(validPalette)
         let fallback = luma < 0.18 ? "#FFFFFF" : "#12131B"
         let contrast = (max(luma, relativeLuminance(hex[2])) + 0.05) / (min(luma, relativeLuminance(hex[2])) + 0.05)
         let outline = relativeLuminance(hex[1]) < 0.18 ? "#FFFFFF" : "#161420"

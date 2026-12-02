@@ -4,6 +4,7 @@ struct WechatEntry: Codable, Equatable {
     let title: String
     let body: String
     let received: Date
+    var displayTitle: String { title == "新訊息" ? "New message" : title }
     var sourceID: UUID? = nil
 }
 
@@ -33,12 +34,11 @@ final class WechatInbox {
     @discardableResult func update(_ previews: [WechatEntry], badge: Int?, at now: Date = Date()) -> Bool {
         let oldEntries = entries, oldUnread = unread
         if !previews.isEmpty {
-            var known = Set(entries.compactMap(\.sourceID))
-            let fresh = previews.filter { entry in
-                guard let id = entry.sourceID else { return true }
-                return known.insert(id).inserted
+            for entry in previews.reversed() {
+                if let id = entry.sourceID, let index = entries.firstIndex(where: { $0.sourceID == id }) {
+                    if !entry.body.isEmpty { entries[index] = entry }
+                } else { entries.insert(entry, at:0) }
             }
-            entries.insert(contentsOf: fresh, at: 0)
             if entries.count > Self.capacity { entries.removeLast(entries.count - Self.capacity) }
             emptySince = nil
         }
@@ -83,75 +83,15 @@ final class WechatInbox {
 }
 
 extension AppDelegate {
-    func setupWechatBadge(in content: NSView) {
-        wechatBadge.material = .hudWindow
-        wechatBadge.blendingMode = .withinWindow
-        wechatBadge.state = .active
-        wechatBadge.wantsLayer = true
-        wechatBadge.layer?.cornerRadius = 14
-        wechatBadge.layer?.masksToBounds = true
-        wechatBadge.translatesAutoresizingMaskIntoConstraints = false
-        wechatBadge.isHidden = true
-        content.addSubview(wechatBadge, positioned: .above, relativeTo: web)
-        wechatStack.orientation = .vertical
-        wechatStack.alignment = .leading
-        wechatStack.spacing = 9
-        wechatStack.translatesAutoresizingMaskIntoConstraints = false
-        wechatBadge.addSubview(wechatStack)
-        let idealWidth = wechatBadge.widthAnchor.constraint(equalToConstant: 230)
-        idealWidth.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            wechatBadge.topAnchor.constraint(equalTo: content.topAnchor, constant: 62),
-            wechatBadge.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 26),
-            wechatBadge.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, multiplier: 0.27),
-            idealWidth,
-            wechatStack.leadingAnchor.constraint(equalTo: wechatBadge.leadingAnchor, constant: 13),
-            wechatStack.trailingAnchor.constraint(equalTo: wechatBadge.trailingAnchor, constant: -13),
-            wechatStack.topAnchor.constraint(equalTo: wechatBadge.topAnchor, constant: 12),
-            wechatStack.bottomAnchor.constraint(equalTo: wechatBadge.bottomAnchor, constant: -12)
-        ])
-    }
-
     func redrawWechatInbox() {
-        let entries = wechatInbox.entries
-        let unread = wechatInbox.unread ?? 0
-        wechatBadge.isHidden = !wechatRunning || (entries.isEmpty && unread == 0)
-        for view in wechatStack.arrangedSubviews { wechatStack.removeArrangedSubview(view); view.removeFromSuperview() }
-        guard !wechatBadge.isHidden else { return }
-        let title = NSTextField(labelWithString: unread > 0 ? "微信 · \(unread) 未讀" : "微信通知")
-        title.font = .systemFont(ofSize: 12, weight: .semibold)
-        title.textColor = .labelColor
-        wechatStack.addArrangedSubview(title)
-        for entry in entries.prefix(5) {
-            let divider = NSBox()
-            divider.boxType = .separator
-            divider.translatesAutoresizingMaskIntoConstraints = false
-            wechatStack.addArrangedSubview(divider)
-            divider.widthAnchor.constraint(equalTo: wechatStack.widthAnchor).isActive = true
-
-            let preview = entry.body.isEmpty ? entry.title : entry.title + "\n" + entry.body
-            let label = NSTextField(wrappingLabelWithString: preview)
-            label.font = .systemFont(ofSize: 12)
-            label.textColor = .labelColor
-            label.maximumNumberOfLines = 2
-            label.lineBreakMode = .byTruncatingTail
-            wechatStack.addArrangedSubview(label)
-            label.widthAnchor.constraint(equalTo: wechatStack.widthAnchor).isActive = true
-        }
-        if entries.count > 5 || unread > entries.count {
-            let caption = NSTextField(wrappingLabelWithString: entries.count > 5 ?
-                "另有 \(entries.count - 5) 則預覽 · 從 ✿ 檢視" : "有未讀訊息未提供預覽，請到微信查看")
-            caption.textColor = .secondaryLabelColor
-            caption.font = .systemFont(ofSize: 11)
-            wechatStack.addArrangedSubview(caption)
-            caption.widthAnchor.constraint(equalTo: wechatStack.widthAnchor).isActive = true
-        }
+        sidebar.entries = wechatRunning ? wechatInbox.entries : []
+        sidebar.unread = wechatRunning ? (wechatInbox.unread ?? 0) : 0
     }
 
     @objc func showWechatInbox() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "微信未讀列表"
+        alert.messageText = "WeChat inbox"
         let entries = wechatRunning ? wechatInbox.entries : []
         if !entries.isEmpty {
             let scroll = NSScrollView(frame: NSRect(x: 0,y: 0,width: 392,height: 262))
@@ -161,10 +101,11 @@ extension AppDelegate {
             text.isSelectable = true
             text.font = .systemFont(ofSize: 13)
             let date = DateFormatter()
+            date.locale = Locale(identifier: "en")
             date.dateStyle = .short
             date.timeStyle = .short
             text.string = entries.map { entry in
-                [date.string(from: entry.received), entry.title, entry.body].filter { !$0.isEmpty }.joined(separator: "\n")
+                [date.string(from: entry.received), entry.displayTitle, entry.body].filter { !$0.isEmpty }.joined(separator: "\n")
             }.joined(separator: "\n\n")
             text.autoresizingMask = [.width]
             text.isVerticallyResizable = true
@@ -174,12 +115,12 @@ extension AppDelegate {
             alert.accessoryView = scroll
         } else {
             alert.informativeText = wechatRunning
-                ? ((wechatInbox.unread ?? 0) > 0 ? "微信回報 \(wechatInbox.unread ?? 0) 則未讀，暫無通知預覽。" : "目前沒有待查看的微信通知。")
-                : "可從 ✿ 選單啟用微信通知預覽。"
+                ? ((wechatInbox.unread ?? 0) > 0 ? "WeChat reports \(wechatInbox.unread ?? 0) unread. No message preview is available." : "No unread notifications.")
+                : "Enable WeChat previews from the ✿ menu."
         }
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: "OK")
         if !entries.isEmpty {
-            alert.addButton(withTitle: "清除花園的預覽")
+            alert.addButton(withTitle: "Clear saved previews")
         }
         if alert.runModal() == .alertSecondButtonReturn {
             wechatInbox.clear()

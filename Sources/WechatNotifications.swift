@@ -58,18 +58,18 @@ final class WechatNotifications {
     }
 
     var status: String {
-        guard AXIsProcessTrusted() else { return "macOS 尚未授予花園輔助使用權限。" }
-        let access = lastRead == .success ? "可讀取通知中心介面" : "通知中心目前沒有提供可讀取的視窗（\(lastRead.rawValue)）"
-        let dock = badgeCount.map(String.init) ?? "目前讀不到"
-        let visible = isWechatVisible ? "前景且可見" : "背景或最小化"
+        guard AXIsProcessTrusted() else { return "Accessibility access is required." }
+        let access = lastRead == .success ? "Notification Center is accessible" : "No readable Notification Center window（\(lastRead.rawValue)）"
+        let dock = badgeCount.map(String.init) ?? "Unavailable"
+        let visible = isWechatVisible ? "Visible" : "In background or minimized"
         return """
         \(access)
-        微信視窗：\(visible)
-        本次看到的橫幅：\(bannerCount)
-        符合微信的通知：\(matchedCount)
-        已顯示的微信通知預覽：\(deliveredCount)
-        微信 Dock 徽章：\(dock)
-        Dock 備用提醒：\(badgeAlerts)
+        WeChat window: \(visible)
+        Banners seen: \(bannerCount)
+        WeChat notifications: \(matchedCount)
+        Previews displayed: \(deliveredCount)
+        Dock badge: \(dock)
+        Badge-only updates: \(badgeAlerts)
         """
     }
 
@@ -207,7 +207,7 @@ final class WechatNotifications {
     }
 
     private func namedField(_ nodes: [AXUIElement], _ identifiers: Set<String>, depth: Int = 0) -> String {
-        guard depth < 4 else { return "" }
+        guard depth < 7 else { return "" }
         for node in nodes {
             let id = string(node, kAXIdentifierAttribute as String).lowercased()
             if identifiers.contains(id) {
@@ -220,6 +220,17 @@ final class WechatNotifications {
             if !nested.isEmpty { return nested }
         }
         return ""
+    }
+
+    private func staticLabels(_ nodes: [AXUIElement], depth: Int = 0) -> [String] {
+        guard depth < 6 else { return [] }
+        return nodes.flatMap { node -> [String] in
+            if string(node, kAXRoleAttribute as String) == "AXStaticText" {
+                let value = string(node, kAXValueAttribute as String)
+                return value.isEmpty ? [] : [value]
+            }
+            return staticLabels(children(node), depth: depth + 1)
+        }
     }
 
     private func scan(_ node: AXUIElement, depth: Int, visited: inout Int, now: Date, previews: inout [WechatEntry]) {
@@ -235,24 +246,26 @@ final class WechatNotifications {
         let fingerprint = (id.isEmpty ? description : id + "|" + String(description.hashValue)).hashValue
         if role == "AXNotificationCenterBanner", remember(fingerprint ^ 17, now) { bannerCount += 1 }
         let nodes = children(node)
-        let candidate = Self.previewFromDescription(description)
-        let source = namedField(nodes, ["appname", "appidentifier", "appicon", "sourceapp"])
-        guard candidate != nil || Self.isAppLabel(source) || Self.isAppLabel(id) else {
-            if role == "AXNotificationCenterAlertStack" {
-                for child in nodes { scan(child, depth: depth + 1, visited: &visited, now: now, previews: &previews) }
-            }
+        if role == "AXNotificationCenterAlertStack" {
+            for child in nodes { scan(child, depth: depth + 1, visited: &visited, now: now, previews: &previews) }
             return
         }
-        guard remember(fingerprint, now) else { return }
-        matchedCount += 1
-        guard didScan || role == "AXNotificationCenterBanner" else { return }
-        let title = namedField(nodes, ["title"])
-        let body = namedField(nodes, ["body"])
+        let candidate = Self.previewFromDescription(description)
+        let source = namedField(nodes, ["appname", "appidentifier", "appicon", "sourceapp"])
+        guard candidate != nil || Self.isAppLabel(source) || Self.isAppLabel(id) else { return }
+        let title = namedField(nodes, ["title", "notificationtitle", "subtitle"])
+        let body = namedField(nodes, ["body", "message", "notificationbody", "messagetext", "informativetext"])
         let headline = Self.isAppLabel(title) ? "" : title
         let details = Self.isAppLabel(body) ? "" : body
         let fallback = (candidate ?? "").replacingOccurrences(of: ", stacked", with: "")
-        let summary = details.isEmpty && headline.isEmpty ? fallback : details
-        let header = headline.isEmpty ? "新訊息" : headline
+        let labels = details.isEmpty ? staticLabels(nodes).filter {
+            !Self.isAppLabel($0) && $0 != headline && !["現在","刚刚","剛剛","now"].contains($0.lowercased())
+        } : []
+        let summary = !details.isEmpty ? details : labels.isEmpty ? fallback : labels.joined(separator: " · ")
+        guard remember(fingerprint ^ summary.hashValue ^ headline.hashValue, now) else { return }
+        matchedCount += 1
+        guard didScan || role == "AXNotificationCenterBanner" else { return }
+        let header = headline.isEmpty ? "New message" : headline
         let key = header + "|" + summary
         let surface = role == "AXNotificationCenterBanner" ? "banner" : "center"
         if let prev = recentSurfaces[key], prev.role != surface {

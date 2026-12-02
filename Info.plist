@@ -11,13 +11,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0</string>
+	<string>2.2.2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>讀取 Spotify 播放的歌曲和進度，並在你使用控制功能時控制播放。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>在任務管理顯示你的行事曆活動與時間。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>在任務管理顯示現有行事曆活動。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

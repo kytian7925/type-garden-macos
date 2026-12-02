@@ -1,3 +1,4 @@
+import SwiftUI
 import Cocoa
 import WebKit
 import CoreGraphics
@@ -8,6 +9,8 @@ class GardenWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    lazy var planner = Planner()
+    @objc func showPlanner() { planner.show() }
     var window: GardenWindow!
     var web: WKWebView!
     var status: NSStatusItem!
@@ -27,8 +30,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     var wechatRunning = false
     let wechatMonitor = WechatNotifications()
     let wechatInbox = WechatInbox.local()
-    let wechatStack = NSStackView()
-    let wechatBadge = NSVisualEffectView()
+    let sidebar = SidebarState()
     var scene: String = {
         let stored = UserDefaults.standard.string(forKey: "gardenScene") ?? "garden"
         return ["garden","city","stars"].contains(stored) ? stored : "garden"
@@ -56,6 +58,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         appearanceMenuItem = menu.addItem(withTitle:"外觀", action:nil, keyEquivalent:"")
         updateAppearanceMenu()
         menu.addItem(.separator())
+        menu.addItem(withTitle:"Task Planner…", action:#selector(showPlanner), keyEquivalent:"")
         menu.addItem(withTitle:"設定複習時間⋯", action:#selector(setStudyTime), keyEquivalent:"")
         pauseItem = menu.addItem(withTitle:"暫停倒計時", action:#selector(togglePause), keyEquivalent:"")
         menu.addItem(withTitle:"清除倒計時", action:#selector(clearTimer), keyEquivalent:"")
@@ -66,9 +69,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         menu.addItem(withTitle:"Spotify：下一首", action:#selector(spotifyNext), keyEquivalent:"")
         lyricTimingItem = menu.addItem(withTitle:"校準歌詞時間⋯", action:#selector(adjustLyrics), keyEquivalent:"")
         menu.addItem(.separator())
-        wechatItem = menu.addItem(withTitle:"啟用微信通知預覽⋯", action:#selector(toggleWechat), keyEquivalent:"")
-        menu.addItem(withTitle:"檢視微信未讀列表⋯", action:#selector(showWechatInbox), keyEquivalent:"")
-        menu.addItem(withTitle:"微信通知診斷⋯", action:#selector(wechatDiagnostics), keyEquivalent:"")
+        wechatItem = menu.addItem(withTitle:"Enable WeChat previews…", action:#selector(toggleWechat), keyEquivalent:"")
+        menu.addItem(withTitle:"WeChat inbox…", action:#selector(showWechatInbox), keyEquivalent:"")
+        menu.addItem(withTitle:"WeChat diagnostics…", action:#selector(wechatDiagnostics), keyEquivalent:"")
         menu.addItem(.separator())
         menu.addItem(withTitle:"結束桌面花園", action:#selector(quit), keyEquivalent:"")
         status.menu = menu
@@ -86,7 +89,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         web.autoresizingMask = [.width, .height]
         content.addSubview(web)
         window.contentView = content
-        setupWechatBadge(in: content)
+        let list = SidebarHost(rootView: DesktopList(planner: planner, sidebar: sidebar))
+        list.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(list)
+        let width = list.widthAnchor.constraint(equalToConstant: 238)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:26),
+            list.topAnchor.constraint(equalTo:content.topAnchor,constant:60),
+            list.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-48),
+            list.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,multiplier:0.25),
+            width
+        ])
         wechatMonitor.onUpdate = { [weak self] previews, count in
             guard let self else { return }
             if self.wechatInbox.update(previews, badge: count) { self.redrawWechatInbox() }
@@ -96,7 +110,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         refreshWechatPermission()
         let file = Bundle.main.resourceURL!.appendingPathComponent("garden.html"); web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
         showDesktop()
-        editGarden()
+        if CommandLine.arguments.contains("--planner") { showPlanner() } else { editGarden() }
         ticker = Timer.scheduledTimer(withTimeInterval:1, repeats:true) { [weak self] _ in self?.tick() }
         tick()
     }
@@ -122,6 +136,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         pauseItem?.isEnabled = timerActive && (timerEnd != nil || remaining > 0)
     }
     func tick() {
+        planner.tick()
         musicTick += 1
         if musicEnabled { pollSpotify() }
         refreshWechatPermission()
@@ -279,9 +294,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     @objc func spotifyPrevious() { spotifyCommand("previous track") }
     @objc func spotifyNext() { spotifyCommand("next track") }
     func updateWechatMenu() {
-        if wechatRunning { wechatItem.title = "關閉微信通知預覽" }
-        else if wechatWaiting || wechatEnabled { wechatItem.title = "微信輔助使用權限⋯" }
-        else { wechatItem.title = "啟用微信通知預覽⋯" }
+        if wechatRunning { wechatItem.title = "Turn off WeChat previews" }
+        else if wechatWaiting || wechatEnabled { wechatItem.title = "WeChat accessibility access…" }
+        else { wechatItem.title = "Enable WeChat previews…" }
     }
 
     func refreshWechatPermission() {
@@ -322,18 +337,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         NSApp.activate(ignoringOtherApps:true)
         let app = Bundle.main.bundleURL.path
         let alert = NSAlert()
-        alert.messageText = "微信預覽需要「輔助使用」"
+        alert.messageText = "WeChat previews need Accessibility access"
         alert.informativeText = """
-        請到「私隱與保安 → 輔助使用」允許從「應用程式」開啟的花園。一般「通知」權限和這項權限分開。花園偵測到授權後會自動啟用。
+        Allow Type Garden in System Settings → Privacy & Security → Accessibility. Previews start when access is granted.
 
-        目前執行的位置
+        Running from
         \(app)
 
-        若這個位置的舊項目已顯示開啟，但診斷仍顯示未授權，可在「輔助使用」移除該舊項目，重新加入目前版本。
+        If access is already on for an older copy, remove that entry and add the app at this path.
         """
-        alert.addButton(withTitle:"開啟輔助使用設定")
-        alert.addButton(withTitle:"稍後")
-        alert.addButton(withTitle:"取消啟用")
+        alert.addButton(withTitle:"Open Accessibility Settings")
+        alert.addButton(withTitle:"Later")
+        alert.addButton(withTitle:"Cancel")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -353,11 +368,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         refreshWechatPermission()
         NSApp.activate(ignoringOtherApps:true)
         let alert = NSAlert()
-        alert.messageText = "微信通知診斷"
+        alert.messageText = "WeChat diagnostics"
         if wechatRunning {
-            alert.informativeText = wechatMonitor.status + "\n\nFocus 若靜音了微信橫幅，只要 Dock 徽章增加，仍可提示有新訊息。要顯示內容，請在使用的 Focus 裡允許微信通知。"
-            alert.addButton(withTitle:"好")
-            alert.addButton(withTitle:"開啟 Focus 設定")
+            alert.informativeText = wechatMonitor.status + "\n\nAllow WeChat notifications in your active Focus to see message previews. A Dock badge only provides the unread count."
+            alert.addButton(withTitle:"OK")
+            alert.addButton(withTitle:"Open Focus Settings")
             if alert.runModal() == .alertSecondButtonReturn,
                let url = URL(string:"x-apple.systempreferences:com.apple.Focus-Settings.extension") {
                 NSWorkspace.shared.open(url)
@@ -365,7 +380,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         } else if wechatEnabled || wechatWaiting {
             explainWechatAccess()
         } else {
-            alert.informativeText = "微信通知預覽目前關閉。可從 ✿ 選單啟用。"
+            alert.informativeText = "Enable WeChat previews from the ✿ menu."
             alert.runModal()
         }
     }
